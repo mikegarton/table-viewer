@@ -93,6 +93,8 @@
   const TEXT_SCALE_STEP_FACTOR = 1.2;      // E14: the nugget viewer's zoom step
   const TEXT_SCALE_MIN_FACTOR = 0.58;      // E14: the nugget viewer's zoom floor
   const TEXT_SCALE_MAX_FACTOR = 2.5;       // E14: the nugget viewer's zoom ceiling
+  const GRID_CARD_MIN_EM = 11;             // v3 grid: a card is at least this many of the table's text heights wide (2 across a 412 px phone at 16 px)
+  const GRID_GAP_PX = 10;                  // v3 grid: the space between cards
 
   // ---------- styles, injected once ----------
   const CSS = `
@@ -212,6 +214,25 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
 .tv-notes .tv-cat { font-weight: 700; color: var(--tv-dim); margin-top: 8px; }
 .tv-notes .tv-cat:first-child { margin-top: 0; }
 .tv-notes .tv-ni { padding-left: 18px; }
+/* v3: the layout switch and the thumbnail grid (cliff notes viewer, 2026-12-01) */
+.tv-layout { display: inline-flex; gap: 4px; margin-right: 8px; vertical-align: middle; }
+.tv-layout button { min-height: 34px; padding: 2px 10px; }
+.tv-layout button.on { border-color: var(--tv-mint); color: var(--tv-mint); }
+.tv-grid { display: grid; gap: ${GRID_GAP_PX}px; }
+.tv-grid .tv-ghead { grid-column: 1 / -1; color: var(--tv-accent); font-weight: 700; padding: 10px 6px 4px; background: var(--tv-card2); border-radius: 8px; }
+.tv-grid .tv-ghead.tv-group2 { padding-left: 28px; font-weight: 600; background: var(--tv-card); }
+.tv-grid .tv-ghead button { min-height: 32px; padding: 2px 8px; margin-right: 8px; }
+.tv-lbar { padding: 4px 0; }
+.tv button.tv-card { position: relative; white-space: normal; display: flex; flex-direction: column; min-width: 0; background: var(--tv-card); border-radius: 12px; overflow: hidden;
+           border: 4px solid var(--tv-frame, var(--tv-line)); cursor: pointer; text-align: left; padding: 0; color: inherit; font: inherit; min-height: 0; }
+.tv-card:focus-visible { outline: 3px solid var(--tv-accent); outline-offset: 2px; }
+.tv-card .tv-thumb { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: var(--tv-card2); }
+.tv-card .tv-cbody { padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tv-card .tv-ctitle { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tv-card .tv-cline { color: var(--tv-dim); overflow-wrap: anywhere; }
+.tv-card .tv-cbadge { position: absolute; top: 6px; left: 6px; background: var(--tv-frame, var(--tv-card2)); color: #101114; font-weight: 700;
+           border-radius: 8px; padding: 1px 8px; text-transform: uppercase; letter-spacing: 0.03em; }
+.tv-table td.tv-ident.tv-opens { cursor: pointer; text-decoration: underline; text-decoration-color: var(--tv-accent); text-underline-offset: 3px; }
 .tv-confirm { margin-top: 10px; border: 2px solid var(--tv-sand); border-radius: 10px; padding: 10px; background: var(--tv-card2); }
 .tv-confirm .tv-cbtns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
 .tv button.tv-danger { border-color: var(--tv-bad); color: var(--tv-bad); }
@@ -252,7 +273,7 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
   }
   function saveState(spec, st) {
     try { localStorage.setItem(stateKey(spec), JSON.stringify({ v: STATE_VERSION, f: st.f, n: st.n, s_key: st.s_key, s_dir: st.s_dir, hidden: [...st.hidden], seen: [...st.seen], g_key: st.g_key,
-      g_fine: st.g_fine, g2_key: st.g2_key, g2_fine: st.g2_fine, s2_key: st.s2_key, s2_dir: st.s2_dir })); } catch (e) {}   // the second five are additive (2026-10-28): a state without them reads as none
+      g_fine: st.g_fine, g2_key: st.g2_key, g2_fine: st.g2_fine, s2_key: st.s2_key, s2_dir: st.s2_dir, layout: st.layout })); } catch (e) {}   // the second five are additive (2026-10-28): a state without them reads as none
   }
 
   // ---------- formatting ----------
@@ -538,6 +559,7 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
     const st = { f: {}, n: {}, s_key: null, s_dir: null, hidden: new Set(), seen: new Set(), g_key: "none", expanded: new Set(), openCells: new Set(), foldMode: "open", foldExceptions: new Set(), panel: null,
       g_fine: false, g2_key: "none", g2_fine: false, s2_key: "none", s2_dir: "asc",   // then-group (d9 a) and then-sort (d17 b); fine = the finer entry (d4 a)
       innerOpen: new Set(),                                                // inner groups opened by a tap; closed otherwise (d16 a)
+      layout: "table",                                                     // v3: "table" or "grid" (grid only when the spec has one)
       view: null, viewDropped: [] };                                       // E15: the chosen view and the settings of it not applied (missing-column a)
     const handle = { element: el, tableName: spec.name || "table" };
     if (saved) {
@@ -545,9 +567,15 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
       st.hidden = new Set(saved.hidden || []); st.seen = new Set(saved.seen || []); st.g_key = saved.g_key || "none";
       st.g_fine = !!saved.g_fine; st.g2_key = saved.g2_key || "none"; st.g2_fine = !!saved.g2_fine;
       st.s2_key = saved.s2_key || "none"; st.s2_dir = saved.s2_dir === "desc" ? "desc" : "asc";
+      st.layout = saved.layout === "grid" ? "grid" : "table";
     } else {
       for (const c of cols) if (!c.visible) st.hidden.add(c.key);        // d23 b at first open
+      if (spec.grid && spec.grid.default) st.layout = "grid";
     }
+    if (!spec.grid) st.layout = "table";
+    const gridOn = () => !!spec.grid && st.layout === "grid";
+    // v3: a tap on a row's identity cell or on a card opens the row (spec.onOpenTblVwr(row)).
+    const opens = typeof spec.onOpenTblVwr === "function";
     for (const c of cols) st.seen.add(c.key);                             // d24 a: unseen columns show
     function defaultSort() {
       const map = colByKey();
@@ -572,7 +600,7 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
     // only the status's row shows, otherwise all five do.
     el.innerHTML = '<div class="tv-row" data-step="columns"></div><div class="tv-row" data-step="filters"></div>' +
       '<div class="tv-row" data-step="narrow"></div><div class="tv-row" data-step="group"></div><div class="tv-row" data-step="order"></div>' +
-      '<div class="tv-count"></div><div class="tv-wrap"></div>' +
+      '<div class="tv-count"></div>' + (spec.grid ? '<div class="tv-lbar"></div>' : "") + '<div class="tv-wrap"></div>' +
       '<div class="tv-probe" aria-hidden="true"><table class="tv-table"><thead><tr><th>M</th></tr></thead><tbody><tr>' +
       '<td class="tv-num">0</td><td class="tv-wrap">x<button type="button" class="tv-fold" tabindex="-1">+0</button></td>' +
       '<td class="tv-acts"><button type="button" tabindex="-1">x</button></td></tr></tbody></table></div>';
@@ -907,10 +935,10 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
         const face = open ? "▾" : fit.folded.length ? "+" + fit.folded.length : "+ actions";        // E8 rule 6
         const toggle = hasFold ? '<button type="button" class="tv-fold" data-i="' + i + '" aria-expanded="' + open + '">' + face + "</button>" : "";
         let s = "";
-        if (ownLine) s += '<tr class="tv-identline"><td colspan="' + ncols + '">' + identHtml + toggle + "</td></tr>";
+        if (ownLine) s += '<tr class="tv-identline"><td colspan="' + ncols + '"' + (opens ? ' class="tv-ident tv-opens" data-i="' + i + '"' : "") + ">" + identHtml + toggle + "</td></tr>";
         if (hasCellsRow) {
           s += "<tr>";
-          if (identInRow) s += '<td class="tv-ident ' + tdClass(identCol) + (ownLine ? "" : overClass(identCol, r, i)) + '" data-i="' + i + '" data-k="' + esc(identCol.key) + '">' + (ownLine ? "" : identHtml + toggle) + "</td>";
+          if (identInRow) s += '<td class="tv-ident ' + tdClass(identCol) + (ownLine ? "" : opens ? " tv-opens" : overClass(identCol, r, i)) + '" data-i="' + i + '" data-k="' + esc(identCol.key) + '">' + (ownLine ? "" : identHtml + toggle) + "</td>";
           for (const c of fit.inRow) s += '<td class="' + tdClass(c) + (st.openCells.has(i + ":" + c.key) && c.text === "clip" ? " open" : "") + overClass(c, r, i) + '" data-i="' + i + '" data-k="' + esc(c.key) + '">' + cellHtml(c, r) + "</td>";
           if (fit.actsInRow) s += '<td class="tv-acts" data-i="' + i + '"></td>';
           s += "</tr>";
@@ -945,8 +973,66 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
       t.querySelectorAll("tr.tv-group button[data-g]").forEach((b) => { b.onclick = () => { const g = b.dataset.g; if (st.foldExceptions.has(g)) st.foldExceptions.delete(g); else st.foldExceptions.add(g); renderTable(shown); }; });
       t.querySelectorAll("tr.tv-group2 button[data-g2]").forEach((b) => { b.onclick = () => { const g = b.dataset.g2; if (st.innerOpen.has(g)) st.innerOpen.delete(g); else st.innerOpen.add(g); renderTable(shown); }; });
       t.querySelectorAll("td.tv-clip, td.tv-over").forEach((td) => { td.onclick = (e) => { if (e.target.closest("button")) return; const k = td.dataset.i + ":" + td.dataset.k; if (st.openCells.has(k)) st.openCells.delete(k); else st.openCells.add(k); td.classList.toggle("open"); }; });
+      if (opens) t.querySelectorAll("td.tv-opens").forEach((td) => { td.onclick = (e) => { if (e.target.closest("button, a")) return; spec.onOpenTblVwr(shown[Number(td.dataset.i)]); }; });
       t.querySelectorAll(".tv-acts").forEach((node) => { const r = shown[Number(node.dataset.i)]; for (const a of (spec.actions || [])) if (matches(a, r)) node.appendChild(actionButton(a, r, spec)); });
       return fit;
+    }
+
+    // ----- grid (v3, cliff notes viewer 2026-12-01) -----
+    // Thumbnail cards over the same rows, order and groups as the table. The
+    // number of cards across comes from the container's live width at every
+    // render (a rotation or resize re-renders through onResize): as many cards
+    // of at least GRID_CARD_MIN_EM text heights as fit, so about 2 on a phone
+    // held upright and many on a TV. spec.grid: { thumb(row) -> url, lines:
+    // [keys] shown under the title, badge(row) -> short text, frame(row) ->
+    // { color, strength 0..1 } (the frame's color, mixed toward the line color
+    // as strength falls), default: true to open in grid }.
+    function renderGrid(shown) {
+      const wrap = q("div.tv-wrap");
+      const width = el.clientWidth;
+      if (!width) { wrap.innerHTML = ""; lastWidth = 0; return null; }
+      lastWidth = width;
+      const g = spec.grid, map = colByKey(), identCol = map.get(identityKey());
+      const fontPx = parseFloat(getComputedStyle(el).fontSize) || 16;
+      const columns = Math.max(1, Math.floor((width + GRID_GAP_PX) / (GRID_CARD_MIN_EM * fontPx + GRID_GAP_PX)));
+      const lineCols = (g.lines || []).map((k) => map.get(k)).filter((c) => c && !st.hidden.has(c.key));
+      const card = (r, i) => {
+        const fr = g.frame ? g.frame(r) : null;
+        const strength = fr && Number.isFinite(fr.strength) ? Math.max(0, Math.min(1, fr.strength)) : 1;
+        const frame = fr && fr.color ? "color-mix(in srgb, " + fr.color + " " + Math.round(25 + 75 * strength) + "%, var(--tv-line))" : "";
+        const thumb = g.thumb ? g.thumb(r) : "";
+        const badge = g.badge ? g.badge(r) : "";
+        return '<button type="button" class="tv-card" data-i="' + i + '"' + (frame ? ' style="--tv-frame:' + esc(frame) + '"' : "") + ">" +
+          (thumb ? '<img class="tv-thumb" loading="lazy" alt="" src="' + esc(thumb) + '" onerror="this.style.visibility=\'hidden\'">' : "") +
+          (badge ? '<span class="tv-cbadge">' + esc(badge) + "</span>" : "") +
+          '<span class="tv-cbody"><span class="tv-ctitle">' + (identCol ? cellHtml(identCol, r) : "") + "</span>" +
+          lineCols.map((c) => '<span class="tv-cline">' + esc(c.label) + " " + cellHtml(c, r) + "</span>").join("") + "</span></button>";
+      };
+      const layout = groupLayout(shown);
+      let h = "";
+      if (!shown.length) h = '<div class="tv-empty" style="grid-column:1/-1">Nothing here.</div>';
+      else if (layout) {
+        const rowsWord = (n) => n.toLocaleString() + (n === 1 ? " row" : " rows");
+        for (const { gk, idx, inner } of layout) {
+          const closed = st.foldMode === "closed" ? !st.foldExceptions.has(gk) : st.foldExceptions.has(gk);
+          h += '<div class="tv-ghead"><button type="button" data-g="' + esc(gk) + '" aria-expanded="' + !closed + '">' + (closed ? "▸" : "▾") + "</button>" + esc(gk) +
+            ' <span style="font-weight:400">· ' + rowsWord(idx.length) + (inner ? " · " + inner.length + (inner.length === 1 ? " group" : " groups") : "") + "</span></div>";
+          if (closed) continue;
+          if (!inner) { for (const i of idx) h += card(shown[i], i); continue; }
+          for (const [ik, iidx] of inner) {
+            const ikey = gk + "\u0001" + ik, open = st.innerOpen.has(ikey);
+            h += '<div class="tv-ghead tv-group2"><button type="button" data-g2="' + esc(ikey) + '" aria-expanded="' + open + '">' + (open ? "▾" : "▸") + "</button>" + esc(ik) +
+              ' <span style="font-weight:400">· ' + rowsWord(iidx.length) + "</span></div>";
+            if (open) for (const i of iidx) h += card(shown[i], i);
+          }
+        }
+      } else shown.forEach((r, i) => { h += card(r, i); });
+      wrap.innerHTML = '<div class="tv-grid" style="grid-template-columns:repeat(' + columns + ', minmax(0, 1fr))">' + h + "</div>";
+      const gEl = wrap.firstChild;
+      gEl.querySelectorAll(".tv-ghead button[data-g]").forEach((b) => { b.onclick = () => { const k = b.dataset.g; if (st.foldExceptions.has(k)) st.foldExceptions.delete(k); else st.foldExceptions.add(k); renderGrid(shown); }; });
+      gEl.querySelectorAll(".tv-ghead button[data-g2]").forEach((b) => { b.onclick = () => { const k = b.dataset.g2; if (st.innerOpen.has(k)) st.innerOpen.delete(k); else st.innerOpen.add(k); renderGrid(shown); }; });
+      gEl.querySelectorAll("button.tv-card").forEach((b) => { b.onclick = () => { if (opens) spec.onOpenTblVwr(shown[Number(b.dataset.i)]); }; });
+      return { grid: true, columns, width };
     }
 
     // The filter and bound wordings and the group wording, plain text; the count
@@ -977,7 +1063,8 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
       if (st.view && st.viewDropped.length) parts.push("view " + esc(st.view.name) + ": not applied: " + st.viewDropped.map(esc).join(", "));   // missing-column a, named once
       const by = groupWords(); if (by) parts.push(esc(by));
       // E11: the fit of the last render and its trigger, the table's width
-      if (fit) {
+      if (fit && fit.grid) parts.push(fit.columns + (fit.columns === 1 ? " card" : " cards") + " across at " + Math.round(fit.width) + " px");
+      else if (fit) {
         // E11: with every column cleared the fit reads as a plain statement, not "0 of 0"
         let f = fit.n === 0 ? "no columns chosen; identity only" : fit.inRow.length + " of " + fit.n + " columns in the row at " + Math.round(fit.width) + " px";
         if (fit.folded.length) f += ", " + fit.folded.length + " in the fold";
@@ -985,7 +1072,10 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
         parts.push(f);
         if (fit.identLines) { const ic = map.get(identityKey()); parts.push(esc(ic ? ic.label : "identity") + " on its own line"); }
       }
+      const sw = spec.grid ? '<span class="tv-layout"><button type="button" data-layout="table"' + (gridOn() ? "" : ' class="on"') + '>table</button><button type="button" data-layout="grid"' + (gridOn() ? ' class="on"' : "") + ">grid</button></span>" : "";
       q(".tv-count").innerHTML = parts.join(" · ");
+      const lbar = q(".tv-lbar"); if (lbar) lbar.innerHTML = sw;            // its own line, so focus mode (E16) keeps the switch
+      if (lbar) lbar.querySelectorAll("button[data-layout]").forEach((b) => { b.onclick = () => { if (st.layout === b.dataset.layout) return; st.layout = b.dataset.layout; persist(); render(); }; });
     }
 
     function render() {
@@ -995,8 +1085,8 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
       const shown = data.filter((r) => passesFilters(r, null)).sort(rowCompare());
       groupCache = groupingCacheTblVwr(cols, shown);                   // groupings follow the rows shown
       renderControls(shown);
-      let fit = renderTable(shown);
-      if (fit && !calibrated && calibrate()) fit = renderTable(shown);
+      let fit = gridOn() ? renderGrid(shown) : renderTable(shown);
+      if (fit && !fit.grid && !calibrated && calibrate()) fit = renderTable(shown);
       renderCount(shown, fit);
       lastShown = shown.length;
       for (const l of renderListeners) { try { l(handle); } catch (e) { console.error("table-viewer: a render listener failed", e); } }   // a page's listener never stops the table
@@ -1029,7 +1119,7 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
       const f = {}; for (const k of Object.keys(st.f)) if (st.f[k] && st.f[k] !== "all" && map.has(k)) f[k] = st.f[k];
       const n = {}; for (const k of Object.keys(st.n)) { const b = st.n[k] || {}; if (!map.has(k)) continue; const min = b.min == null ? "" : String(b.min), max = b.max == null ? "" : String(b.max); if (min !== "" || max !== "") n[k] = { min, max }; }
       return { table: handle.tableName, section: spec.section, state_version: STATE_VERSION, f, n, s_key: st.s_key, s_dir: st.s_dir, hidden: [...st.hidden].filter((k) => map.has(k)), g_key: st.g_key || "none",
-        g_fine: !!st.g_fine, g2_key: st.g2_key || "none", g2_fine: !!st.g2_fine, s2_key: st.s2_key || "none", s2_dir: st.s2_dir || "asc" };
+        g_fine: !!st.g_fine, g2_key: st.g2_key || "none", g2_fine: !!st.g2_fine, s2_key: st.s2_key || "none", s2_dir: st.s2_dir || "asc", layout: st.layout };
     }
     // Restoring a view (ruling missing-column a): every setting naming a column
     // the table has applies; the rest are dropped and named once in the count
@@ -1062,6 +1152,7 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
       const s2 = v.s2_key || "none";
       if (s2 === "none" || s2 === st.s_key) st.s2_key = "none"; else if (map.has(s2)) st.s2_key = s2; else { st.s2_key = "none"; dropped.push("then sort by " + nameOf(s2)); }
       st.s2_dir = v.s2_dir === "desc" ? "desc" : "asc";
+      if (v.layout === "grid" || v.layout === "table") st.layout = spec.grid ? v.layout : "table";   // v3; a view saved before keeps the current layout
       if (st.g_key !== "none") resetFold(); else { st.foldExceptions.clear(); st.innerOpen.clear(); }
       st.expanded.clear(); st.openCells.clear(); st.panel = null;
       st.view = v; st.viewDropped = dropped;
