@@ -984,7 +984,8 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
     // render (a rotation or resize re-renders through onResize): as many cards
     // of at least GRID_CARD_MIN_EM text heights as fit, so about 2 on a phone
     // held upright and many on a TV. spec.grid: { thumb(row) -> url, lines:
-    // [keys] shown under the title, badge(row) -> short text, frame(row) ->
+    // [key or (row) -> text] shown under the title, html(row) -> the page's own
+    // markup after them (a page catches its taps in the capture phase), badge(row) -> short text, frame(row) ->
     // { color, strength 0..1 } (the frame's color, mixed toward the line color
     // as strength falls), default: true to open in grid }.
     function renderGrid(shown) {
@@ -995,18 +996,22 @@ html.tv-focus[data-tv-step] .tv-row[data-step] { display: none; }
       const g = spec.grid, map = colByKey(), identCol = map.get(identityKey());
       const fontPx = parseFloat(getComputedStyle(el).fontSize) || 16;
       const columns = Math.max(1, Math.floor((width + GRID_GAP_PX) / (GRID_CARD_MIN_EM * fontPx + GRID_GAP_PX)));
-      const lineCols = (g.lines || []).map((k) => map.get(k)).filter((c) => c && !st.hidden.has(c.key));
+      // A line is a column key (its label and cell, gone while the column is
+      // hidden) or a function of the row returning plain text (a page's own
+      // summary line, e.g. several metrics on one line).
+      const lineCols = (g.lines || []).map((k) => typeof k === "function" ? { fn: k } : map.get(k)).filter((c) => c && (c.fn || !st.hidden.has(c.key)));
       const card = (r, i) => {
         const fr = g.frame ? g.frame(r) : null;
         const strength = fr && Number.isFinite(fr.strength) ? Math.max(0, Math.min(1, fr.strength)) : 1;
         const frame = fr && fr.color ? "color-mix(in srgb, " + fr.color + " " + Math.round(25 + 75 * strength) + "%, var(--tv-line))" : "";
         const thumb = g.thumb ? g.thumb(r) : "";
         const badge = g.badge ? g.badge(r) : "";
+        const extra = g.html ? g.html(r) : "";                              // the page's own markup at the card's foot (it escapes its own text)
         return '<button type="button" class="tv-card" data-i="' + i + '"' + (frame ? ' style="--tv-frame:' + esc(frame) + '"' : "") + ">" +
           (thumb ? '<img class="tv-thumb" loading="lazy" alt="" src="' + esc(thumb) + '" onerror="this.style.visibility=\'hidden\'">' : "") +
           (badge ? '<span class="tv-cbadge">' + esc(badge) + "</span>" : "") +
           '<span class="tv-cbody"><span class="tv-ctitle">' + (identCol ? cellHtml(identCol, r) : "") + "</span>" +
-          lineCols.map((c) => '<span class="tv-cline">' + esc(c.label) + " " + cellHtml(c, r) + "</span>").join("") + "</span></button>";
+          lineCols.map((c) => { if (c.fn) { const t = c.fn(r); return t ? '<span class="tv-cline">' + esc(t) + "</span>" : ""; } return '<span class="tv-cline">' + esc(c.label) + " " + cellHtml(c, r) + "</span>"; }).join("") + extra + "</span></button>";
       };
       const layout = groupLayout(shown);
       let h = "";
